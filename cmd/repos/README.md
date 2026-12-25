@@ -19,6 +19,8 @@ repos clone <url>             # Bare clone + default branch worktree
 repos list [query]            # List repos (case-insensitive substring match)
 repos info <query>            # Show details (remote, branches, worktrees, dirty status)
 repos path <query>            # Print absolute path (for scripting)
+repos search [query] [-r]     # Find local repos; -r also searches GitHub
+repos resolve <url|id|query>  # Where a repo lives; --clone clones it when missing
 repos audit [query]           # Check for dirty worktrees / unpushed branches
 repos sync [query]            # Fetch + fast-forward default branch
 repos tidy [query]            # Fix stale HEAD refs, prune stale worktrees
@@ -34,6 +36,28 @@ repos rm <query>              # Remove repo (with confirmation)
 ```
 
 All read commands support `--json` for structured output.
+
+## Finding and resolving repos
+
+`repos search` lists the local repos matching a query. With `-r`/`--remote` it
+also searches GitHub: for every account `gh` is signed in to (read from gh's
+`hosts.yml`, inactive accounts included), the repos of the account's login and
+its orgs, forks included, up to `-n` (default 10) per account. Local repos come
+first; a remote match already cloned is shown once, as local. Logins and orgs
+GitHub refuses to search (no repos the account may see) are dropped, and each
+account's search scope is cached for ten minutes in
+`~/.cache/repos/search-scopes.json`. An account that fails is reported on
+stderr; the others still answer.
+
+`repos resolve` takes a clone URL, an identity (`host/owner/repo`) or a local
+query, and prints the folder to work in (the default branch's worktree). With
+`--json` it prints the repo's `list` entry plus `identity`, `local`, `cloned`
+and `cloneUrl`. A repo that isn't cloned exits 3, unless `--clone` clones it;
+an identity is cloned over the git protocol gh uses for its host.
+
+`repos list --json` entries carry `defaultBranch` (origin/HEAD) and `worktree`:
+the default branch's worktree of a bare repo (empty when missing), the repo
+itself when flat.
 
 ## Exit Codes
 

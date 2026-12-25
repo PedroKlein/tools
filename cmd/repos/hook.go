@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -222,6 +223,12 @@ type HookRepoInfo struct {
 // Hooks are run via sh -c so they can use pipes, env vars, and shell builtins.
 // Failures are printed to stderr but never abort the calling operation.
 func runHooksForEvent(event string, repos []HookRepoInfo) {
+	runHooksForEventTo(event, repos, os.Stdout)
+}
+
+// runHooksForEventTo is runHooksForEvent with the hooks' stdout sent to out,
+// for commands whose own stdout is JSON.
+func runHooksForEventTo(event string, repos []HookRepoInfo, out io.Writer) {
 	cfg := loadHooks()
 
 	hooks := getHooksForEvent(cfg, event)
@@ -240,7 +247,7 @@ func runHooksForEvent(event string, repos []HookRepoInfo) {
 				"REPO_OWNER="+repo.Owner,
 				"REPO_BRANCH="+repo.Branch,
 			)
-			cmd.Stdout = os.Stdout
+			cmd.Stdout = out
 
 			cmd.Stderr = os.Stderr
 			if err := cmd.Run(); err != nil {

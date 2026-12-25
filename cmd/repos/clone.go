@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,9 +15,10 @@ type CloneResult struct {
 	FullPath string `json:"fullPath"`
 	Branch   string `json:"branch"`
 	Remote   string `json:"remote"`
+	Worktree string `json:"worktree"`
 }
 
-//nolint:gocognit,gocyclo,funlen // complex CLI handler with many flag combinations and output paths
+//nolint:gocognit,gocyclo // complex CLI handler with many flag combinations and output paths
 func runClone(args []string) {
 	if len(args) == 0 {
 		if jsonOutput {
@@ -75,53 +77,105 @@ func runClone(args []string) {
 
 	host, owner, repo, err := ParseRemoteURL(url)
 	if err != nil {
-		if jsonOutput {
-			writeJSONError(fmt.Sprintf("error parsing URL: %v", err), ExitError)
-		}
-
-		fmt.Fprintf(os.Stderr, "error parsing URL: %v\n", err)
-		os.Exit(ExitError)
+		failClone(fmt.Sprintf("error parsing URL: %v", err))
 	}
 
-	root := ReposRoot()
-	repoDir := filepath.Join(root, host, owner, repo)
-	bareDir := filepath.Join(repoDir, ".git")
-
-	// Check if already exists
-	if _, err := os.Stat(bareDir); err == nil {
-		if jsonOutput {
-			writeJSONError("already exists: "+repoDir, ExitError)
-		}
-
-		fmt.Fprintf(os.Stderr, "already exists: %s\n", repoDir)
-		os.Exit(ExitError)
-	}
-
-	// Create parent directories
-	if err := os.MkdirAll(repoDir, 0o750); err != nil {
-		if jsonOutput {
-			writeJSONError(fmt.Sprintf("error creating directory: %v", err), ExitError)
-		}
-
-		fmt.Fprintf(os.Stderr, "error creating directory: %v\n", err)
-		os.Exit(ExitError)
-	}
-
-	if !quiet && !jsonOutput {
-		fmt.Printf("Cloning %s into %s...\n", url, repoDir)
-	}
+	verbose := !quiet && !jsonOutput
 
 	if flat {
+		repoDir, prepErr := prepareRepoDir(host, owner, repo)
+		if prepErr != nil {
+			failClone(prepErr.Error())
+		}
+
+		if verbose {
+			fmt.Printf("Cloning %s into %s...\n", url, repoDir)
+		}
+
 		runFlatClone(repoDir, url, branch, host, owner, repo, quiet)
+
 		return
 	}
 
-	// Clone bare
+	if verbose {
+		fmt.Printf("Cloning %s into %s...\n", url, filepath.Join(ReposRoot(), host, owner, repo))
+	}
+
+	result, err := cloneBare(url, branch, verbose)
+	if err != nil {
+		failClone(err.Error())
+	}
+
+	if jsonOutput {
+		writeJSON(result)
+		return
+	}
+
+	if quiet {
+		// Just print the worktree path for scripting
+		fmt.Println(result.Worktree)
+		return
+	}
+
+	fmt.Printf("\n%s/%s/%s\n  ├── .git/\n  └── %s/\n", host, owner, repo, result.Branch)
+
+	// Run post-clone hooks
+	runHooksForEvent("post-clone", []HookRepoInfo{{
+		Path:   result.FullPath,
+		Name:   repo,
+		Host:   host,
+		Owner:  owner,
+		Branch: result.Branch,
+	}})
+}
+
+// failClone reports a clone error in the current output mode and exits.
+func failClone(msg string) {
+	if jsonOutput {
+		writeJSONError(msg, ExitError)
+	}
+
+	fmt.Fprintf(os.Stderr, "error: %s\n", msg)
+	os.Exit(ExitError)
+}
+
+// prepareRepoDir creates the canonical directory for host/owner/repo, refusing
+// one that already holds a repository.
+func prepareRepoDir(host, owner, repo string) (string, error) {
+	repoDir := filepath.Join(ReposRoot(), host, owner, repo)
+
+	if _, err := os.Stat(filepath.Join(repoDir, ".git")); err == nil {
+		return "", fmt.Errorf("already exists: %s", repoDir)
+	}
+
+	if err := os.MkdirAll(repoDir, 0o750); err != nil {
+		return "", fmt.Errorf("creating directory: %w", err)
+	}
+
+	return repoDir, nil
+}
+
+// cloneBare clones url as a bare repository at its canonical path and adds the
+// worktree for branch (the remote's default branch when empty). verbose streams
+// git's own output. A failed clone leaves nothing behind.
+func cloneBare(url, branch string, verbose bool) (CloneResult, error) {
+	host, owner, repo, err := ParseRemoteURL(url)
+	if err != nil {
+		return CloneResult{}, err
+	}
+
+	repoDir, err := prepareRepoDir(host, owner, repo)
+	if err != nil {
+		return CloneResult{}, err
+	}
+
+	bareDir := filepath.Join(repoDir, ".git")
+
 	var cloneErr error
-	if quiet || jsonOutput {
-		cloneErr = gitCmdQuiet(repoDir, "clone", "--bare", url, ".git")
-	} else {
+	if verbose {
 		cloneErr = gitCmd(repoDir, "clone", "--bare", url, ".git")
+	} else {
+		cloneErr = gitCmdQuiet(repoDir, "clone", "--bare", url, ".git")
 	}
 
 	if cloneErr != nil {
@@ -129,72 +183,31 @@ func runClone(args []string) {
 			fmt.Fprintf(os.Stderr, "warning: cleanup failed: %v\n", removeErr)
 		}
 
-		if jsonOutput {
-			writeJSONError(fmt.Sprintf("error cloning: %v", cloneErr), ExitError)
-		}
-
-		fmt.Fprintf(os.Stderr, "error cloning: %v\n", cloneErr)
-		os.Exit(ExitError)
+		return CloneResult{}, fmt.Errorf("cloning: %w", cloneErr)
 	}
 
-	// Configure fetch refspec
+	// Configure fetch refspec, then fetch all remote branches.
 	_ = gitCmdQuiet(bareDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
-
-	// Fetch all remote branches
 	_ = gitCmdQuiet(bareDir, "fetch", "origin")
 
-	// Determine which branch to create worktree for
-	worktreeBranch := detectDefaultBranch(bareDir)
-	if branch != "" {
-		worktreeBranch = branch
-	}
-
-	// Create worktree via the shared cascade helper.
+	worktreeBranch := cmp.Or(branch, detectDefaultBranch(bareDir))
 	worktreeDir := filepath.Join(repoDir, worktreeBranch)
+
 	if err := addDefaultWorktree(bareDir, worktreeDir, worktreeBranch); err != nil {
-		msg := fmt.Sprintf("bare repo cloned to %s but worktree add for %q failed: %v. Retry with: repos wt add %s", bareDir, worktreeBranch, err, worktreeBranch)
-
-		if jsonOutput {
-			writeJSONError(msg, ExitError)
-		}
-
-		fmt.Fprintf(os.Stderr, "error: %s\n", msg)
-		os.Exit(ExitError)
+		return CloneResult{}, fmt.Errorf("bare repo cloned to %s but worktree add for %q failed, retry with: repos wt add %s: %w", bareDir, worktreeBranch, worktreeBranch, err)
 	}
 
 	// Set up tracking (best-effort; branch may already track after --track, and
 	// an orphan branch has no remote yet).
 	_ = gitCmdQuiet(bareDir, "branch", "--set-upstream-to=origin/"+worktreeBranch, worktreeBranch)
 
-	relPath := filepath.Join(host, owner, repo)
-
-	if jsonOutput {
-		writeJSON(CloneResult{
-			Path:     relPath,
-			FullPath: repoDir,
-			Branch:   worktreeBranch,
-			Remote:   url,
-		})
-
-		return
-	}
-
-	if quiet {
-		// Just print the worktree path for scripting
-		fmt.Println(worktreeDir)
-		return
-	}
-
-	fmt.Printf("\n%s/%s/%s\n  ├── .git/\n  └── %s/\n", host, owner, repo, worktreeBranch)
-
-	// Run post-clone hooks
-	runHooksForEvent("post-clone", []HookRepoInfo{{
-		Path:   repoDir,
-		Name:   repo,
-		Host:   host,
-		Owner:  owner,
-		Branch: worktreeBranch,
-	}})
+	return CloneResult{
+		Path:     filepath.Join(host, owner, repo),
+		FullPath: repoDir,
+		Branch:   worktreeBranch,
+		Remote:   url,
+		Worktree: worktreeDir,
+	}, nil
 }
 
 // runFlatClone performs a regular (non-bare) git clone into the canonical path.
@@ -242,6 +255,7 @@ func runFlatClone(repoDir, url, branch, host, owner, repo string, quiet bool) {
 			FullPath: repoDir,
 			Branch:   checkedOut,
 			Remote:   url,
+			Worktree: repoDir,
 		})
 
 		return

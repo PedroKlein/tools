@@ -16,6 +16,11 @@ type RepoEntry struct {
 	Owner    string `json:"owner"`
 	Repo     string `json:"repo"`
 	Bare     bool   `json:"bare"`
+	// DefaultBranch is the remote's default branch (origin/HEAD).
+	DefaultBranch string `json:"defaultBranch"`
+	// Worktree is the folder to work in: the default branch's worktree of a
+	// bare repo (empty when it doesn't exist), the repo itself when flat.
+	Worktree string `json:"worktree"`
 }
 
 // NewRepoEntry creates a RepoEntry from a root and relative path (host/owner/repo).
@@ -39,7 +44,37 @@ func NewRepoEntry(root, relPath string) RepoEntry {
 		entry.Repo = parts[2]
 	}
 
+	entry.DefaultBranch = defaultBranchOf(filepath.Join(entry.FullPath, ".git"))
+	entry.Worktree = worktreeOf(entry)
+
 	return entry
+}
+
+// defaultBranchOf reads origin/HEAD from its ref file, falling back to git
+// (packed refs, missing origin/HEAD) only when the file can't tell.
+func defaultBranchOf(gitDir string) string {
+	data, err := os.ReadFile(filepath.Join(gitDir, "refs", "remotes", "origin", "HEAD")) //nolint:gosec // path is built from a listed repo
+	if err == nil {
+		if branch, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "ref: refs/remotes/origin/"); ok {
+			return branch
+		}
+	}
+
+	return detectDefaultBranch(gitDir)
+}
+
+// worktreeOf is the folder to work in for entry (see RepoEntry.Worktree).
+func worktreeOf(entry RepoEntry) string {
+	if !entry.Bare {
+		return entry.FullPath
+	}
+
+	dir := filepath.Join(entry.FullPath, entry.DefaultBranch)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+
+	return dir
 }
 
 // ListRepos walks the root directory looking for repos (.git/ at depth 3).
