@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,7 +58,7 @@ func runTidy(args []string) {
 
 	root := ReposRoot()
 
-	repos, err := ListRepos(root, query)
+	repos, err := tidyTargets(root, query, os.Stderr)
 	if err != nil {
 		if jsonOutput {
 			writeJSONError(err.Error(), ExitError)
@@ -154,6 +155,43 @@ func runTidy(args []string) {
 	if len(hookRepos) > 0 {
 		runHooksForEvent("post-tidy", hookRepos)
 	}
+}
+
+// tidyTargets answers the managed repos query names. Linked repos are never
+// tidied: one the query names is skipped with a note on warn, and a query
+// naming only linked repos is an error.
+func tidyTargets(root, query string, warn io.Writer) ([]string, error) {
+	found, err := findRepos(root, query, io.Discard)
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		managed []string
+		linked  []LocalRepo
+	)
+
+	for _, r := range found {
+		if r.Linked {
+			linked = append(linked, r)
+		} else {
+			managed = append(managed, r.Rel)
+		}
+	}
+
+	if query == "" {
+		return managed, nil
+	}
+
+	if len(managed) == 0 && len(linked) > 0 {
+		return nil, errLinked("tidy", linked[0])
+	}
+
+	for _, r := range linked {
+		_, _ = fmt.Fprintf(warn, "skipping linked %s (repos tidy only changes repos under REPOS_ROOT)\n", r.Rel)
+	}
+
+	return managed, nil
 }
 
 //nolint:gocyclo // tidyRepo analyses HEAD, stale worktrees, and default-branch worktree in one pass

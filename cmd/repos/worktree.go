@@ -53,7 +53,11 @@ func runWorktree(args []string) {
 		}
 	}
 
-	repoPath, relPath, err := resolveRepo(repoQuery)
+	repo, err := resolveRepo(repoQuery)
+	if err == nil && repo.Linked {
+		err = errLinked("wt", repo)
+	}
+
 	if err != nil {
 		if jsonOutput {
 			writeJSONError(err.Error(), ExitError)
@@ -65,11 +69,11 @@ func runWorktree(args []string) {
 
 	switch {
 	case rmBranch != "":
-		wtRemove(repoPath, relPath, rmBranch, force)
+		wtRemove(repo.Dir, repo.Rel, rmBranch, force)
 	case branch != "":
-		wtCreate(repoPath, relPath, branch)
+		wtCreate(repo.Dir, repo.Rel, branch)
 	default:
-		wtList(repoPath)
+		wtList(repo.Dir)
 	}
 }
 

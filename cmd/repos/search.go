@@ -22,6 +22,8 @@ type SearchEntry struct {
 	// FullPath and Worktree are set for local repos (see RepoEntry).
 	FullPath string `json:"fullPath,omitempty"`
 	Worktree string `json:"worktree,omitempty"`
+	// Linked is set for a local repo `repos link` added.
+	Linked bool `json:"linked,omitempty"`
 	// Private and Account are set for repos found remotely.
 	Private bool   `json:"private"`
 	Account string `json:"account,omitempty"`
@@ -75,14 +77,14 @@ func runSearch(args []string) {
 
 	root := ReposRoot()
 
-	paths, err := ListRepos(root, opts.query)
+	found, err := findRepos(root, opts.query, os.Stderr)
 	if err != nil {
 		failWith(err.Error(), ExitError)
 	}
 
-	locals := make([]RepoEntry, 0, len(paths))
-	for _, p := range paths {
-		locals = append(locals, NewRepoEntry(root, p))
+	locals := make([]RepoEntry, 0, len(found))
+	for _, r := range found {
+		locals = append(locals, repoEntryOf(r))
 	}
 
 	var remotes []RemoteRepo
@@ -144,6 +146,7 @@ func mergeSearch(locals []RepoEntry, remotes []RemoteRepo) []SearchEntry {
 			Local:    true,
 			FullPath: l.FullPath,
 			Worktree: l.Worktree,
+			Linked:   l.Linked,
 		})
 	}
 

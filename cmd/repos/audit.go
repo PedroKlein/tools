@@ -31,7 +31,7 @@ func runAudit(args []string) {
 
 	root := ReposRoot()
 
-	repos, err := ListRepos(root, query)
+	repos, err := findRepos(root, query, os.Stderr)
 	if err != nil {
 		if jsonOutput {
 			writeJSONError(err.Error(), ExitError)
@@ -55,8 +55,7 @@ func runAudit(args []string) {
 	dirty := 0
 
 	for _, repo := range repos {
-		repoPath := filepath.Join(root, repo)
-		findings := auditRepoStructured(repoPath)
+		findings := auditRepoStructured(repo.Dir)
 
 		status := "clean"
 		if len(findings) > 0 {
@@ -65,7 +64,7 @@ func runAudit(args []string) {
 		}
 
 		results = append(results, AuditResult{
-			Path:     repo,
+			Path:     repo.Rel,
 			Status:   status,
 			Findings: findings,
 		})

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -15,7 +14,7 @@ func runBrowse(args []string) {
 		query = args[0]
 	}
 
-	repoPath, relPath, err := resolveRepo(query)
+	repo, err := resolveRepo(query)
 	if err != nil {
 		if jsonOutput {
 			writeJSONError(err.Error(), ExitError)
@@ -25,9 +24,7 @@ func runBrowse(args []string) {
 		os.Exit(ExitError)
 	}
 
-	bareDir := filepath.Join(repoPath, ".git")
-
-	remoteURL, err := gitOutput(bareDir, "remote", "get-url", "origin")
+	remoteURL, err := gitOutput(gitDirOf(repo), "remote", "get-url", "origin")
 	if err != nil {
 		if jsonOutput {
 			writeJSONError(fmt.Sprintf("cannot get remote URL: %v", err), ExitError)
@@ -45,7 +42,7 @@ func runBrowse(args []string) {
 		writeJSON(struct {
 			URL  string `json:"url"`
 			Repo string `json:"repo"`
-		}{URL: browserURL, Repo: relPath})
+		}{URL: browserURL, Repo: repo.Rel})
 
 		return
 	}

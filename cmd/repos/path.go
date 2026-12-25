@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 func runPath(args []string) {
@@ -19,7 +18,7 @@ func runPath(args []string) {
 	query := args[0]
 	root := ReposRoot()
 
-	repos, err := ListRepos(root, query)
+	repos, err := findRepos(root, query, os.Stderr)
 	if err != nil {
 		if jsonOutput {
 			writeJSONError(err.Error(), ExitError)
@@ -38,7 +37,7 @@ func runPath(args []string) {
 		fmt.Fprintf(os.Stderr, "no repo matching %q\n", query)
 		os.Exit(ExitNotFound)
 	case 1:
-		result := filepath.Join(root, repos[0])
+		result := repos[0].Dir
 		if jsonOutput {
 			writeJSON(struct {
 				Path string `json:"path"`
@@ -56,7 +55,7 @@ func runPath(args []string) {
 		fmt.Fprintf(os.Stderr, "ambiguous query %q matches %d repos:\n", query, len(repos))
 
 		for _, r := range repos {
-			fmt.Fprintf(os.Stderr, "  %s\n", r)
+			fmt.Fprintf(os.Stderr, "  %s\n", r.Rel)
 		}
 
 		os.Exit(ExitAmbiguous)

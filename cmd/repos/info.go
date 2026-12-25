@@ -16,6 +16,8 @@ type RepoInfo struct {
 	Worktrees     []string `json:"worktrees"`
 	Dirty         bool     `json:"dirty"`
 	Bare          bool     `json:"bare"`
+	// Linked is set for a checkout outside REPOS_ROOT that `repos link` added.
+	Linked bool `json:"linked,omitempty"`
 }
 
 func runInfo(args []string) {
@@ -31,7 +33,7 @@ func runInfo(args []string) {
 	query := args[0]
 	root := ReposRoot()
 
-	repos, err := ListRepos(root, query)
+	repos, err := findRepos(root, query, os.Stderr)
 	if err != nil {
 		if jsonOutput {
 			writeJSONError(err.Error(), ExitError)
@@ -59,14 +61,13 @@ func runInfo(args []string) {
 		fmt.Fprintf(os.Stderr, "ambiguous query %q matches %d repos:\n", query, len(repos))
 
 		for _, r := range repos {
-			fmt.Fprintf(os.Stderr, "  %s\n", r)
+			fmt.Fprintf(os.Stderr, "  %s\n", r.Rel)
 		}
 
 		os.Exit(ExitAmbiguous)
 	}
 
-	repoPath := filepath.Join(root, repos[0])
-	info := getRepoInfo(root, repos[0], repoPath)
+	info := getRepoInfo(repos[0])
 
 	if jsonOutput {
 		writeJSON(info)
@@ -75,6 +76,11 @@ func runInfo(args []string) {
 
 	// Human-readable output
 	fmt.Println(info.Path)
+
+	if info.Linked {
+		fmt.Printf("  linked:    %s\n", tildePath(info.FullPath))
+	}
+
 	fmt.Printf("  remote:    %s\n", info.Remote)
 	fmt.Printf("  branch:    %s\n", info.DefaultBranch)
 	fmt.Printf("  worktrees: %s\n", strings.Join(info.Worktrees, ", "))
@@ -87,14 +93,16 @@ func runInfo(args []string) {
 }
 
 // getRepoInfo gathers information about a single repository.
-func getRepoInfo(_, relPath, repoPath string) RepoInfo {
-	gitDir := filepath.Join(repoPath, ".git")
-	bare := isBareRepo(repoPath)
+func getRepoInfo(r LocalRepo) RepoInfo {
+	repoPath := r.Dir
+	gitDir := gitDirOf(r)
+	bare := !r.Linked && isBareRepo(repoPath)
 
 	info := RepoInfo{
-		Path:     relPath,
+		Path:     r.Rel,
 		FullPath: repoPath,
 		Bare:     bare,
+		Linked:   r.Linked,
 	}
 
 	// Remote URL
@@ -106,6 +114,12 @@ func getRepoInfo(_, relPath, repoPath string) RepoInfo {
 		getBareRepoInfo(&info, repoPath, gitDir)
 	} else {
 		getFlatRepoInfo(&info, repoPath)
+	}
+
+	if r.Linked {
+		// Like list: the remote's default branch, not the checked-out one.
+		info.DefaultBranch = defaultBranchOf(gitDir)
+		info.Worktrees = []string{repoPath}
 	}
 
 	return info

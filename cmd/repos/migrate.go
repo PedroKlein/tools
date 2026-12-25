@@ -29,6 +29,12 @@ func runMigrate(args []string) {
 		os.Exit(1)
 	}
 
+	if linked, ok := linkedAt(absPath); ok {
+		fmt.Fprintf(os.Stderr, "error: %s is linked as %s: repos migrate never moves a linked checkout (repos unlink it first)\n",
+			absPath, filepath.ToSlash(linked.Rel))
+		os.Exit(1)
+	}
+
 	// Determine if it's a standard clone (.git/) or already bare-worktree layout
 	gitDir := filepath.Join(absPath, ".git")
 

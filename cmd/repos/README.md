@@ -9,6 +9,7 @@ Git repo manager that organizes repositories in a canonical
 |---------|---------|-------------|
 | `REPOS_ROOT` env var | `~/Dev` | Root directory for all managed repos |
 | `~/.config/repos/hooks.json` | (none) | Lifecycle hooks definition |
+| `$XDG_CONFIG_HOME/repos/linked.json` | (none) | Checkouts added with `repos link` (`~/.config` when unset) |
 
 No config file required. Works with defaults out of the box.
 
@@ -16,7 +17,7 @@ No config file required. Works with defaults out of the box.
 
 ```bash
 repos clone <url>             # Bare clone + default branch worktree
-repos list [query]            # List repos (case-insensitive substring match)
+repos list [query]            # List managed and linked repos (case-insensitive substring match)
 repos info <query>            # Show details (remote, branches, worktrees, dirty status)
 repos path <query>            # Print absolute path (for scripting)
 repos search [query] [-r]     # Find local repos; -r also searches GitHub
@@ -33,6 +34,8 @@ repos import <file>           # Clone repos from JSON manifest
 repos migrate [path]          # Convert existing repo to canonical layout
 repos hook <list|add|rm>      # Manage lifecycle hooks
 repos rm <query>              # Remove repo (with confirmation)
+repos link <path>             # Add a checkout outside REPOS_ROOT, named by its origin
+repos unlink <query|path>     # Forget a linked checkout (the folder stays)
 ```
 
 All read commands support `--json` for structured output.
@@ -58,6 +61,36 @@ an identity is cloned over the git protocol gh uses for its host.
 `repos list --json` entries carry `defaultBranch` (origin/HEAD) and `worktree`:
 the default branch's worktree of a bare repo (empty when missing), the repo
 itself when flat.
+
+## Linked checkouts
+
+`repos link <path>` adds a git checkout that lives outside `REPOS_ROOT`, such
+as `~/dotfiles`, without moving it. Its identity (`host/owner/repo`) comes from
+its `origin` remote; a subfolder links the checkout it belongs to. The entry
+is kept in `linked.json` (path written with `~` when under `$HOME`):
+
+```json
+[{ "path": "~/dotfiles", "identity": "github.com/PedroKlein/dotfiles" }]
+```
+
+`link` refuses a folder that isn't a git checkout, has no `origin`, lies inside
+`REPOS_ROOT`, or whose identity is already cloned under `REPOS_ROOT` or linked
+elsewhere. Linking the same folder again changes nothing.
+
+A linked repo answers `list`, `search`, `resolve`, `path`, `info`, `sync`,
+`audit`, `exec`, `open` and `browse` like a managed one: its `path` is the
+identity, `fullPath` and `worktree` are the checkout, `bare` is false,
+`defaultBranch` is its origin/HEAD, and JSON entries carry `"linked": true`.
+`resolve host/owner/repo` answers a linked identity without cloning.
+
+`migrate`, `tidy`, `rm` and `wt` never move, delete or add worktrees to a
+linked checkout; they refuse it (`tidy` with a query skips linked matches
+and refuses when only linked ones match). `repos unlink <query|path>` forgets
+the entry and leaves the folder alone.
+
+A linked folder that is gone (or whose identity was later cloned under
+`REPOS_ROOT`) is skipped with a warning on stderr, never in `--json` output;
+`repos unlink` it to silence the warning.
 
 ## Exit Codes
 

@@ -28,7 +28,7 @@ func runOpen(args []string) {
 		query = args[0]
 	}
 
-	repoPath, relPath, err := resolveRepo(query)
+	repo, err := resolveRepo(query)
 	if err != nil {
 		openError(err.Error())
 	}
@@ -37,8 +37,9 @@ func runOpen(args []string) {
 		openError("Herdr not found in PATH")
 	}
 
+	relPath := repo.Rel
 	workspaceLabel := relPath
-	worktreeDir := defaultWorktreePath(repoPath)
+	worktreeDir := workDir(repo)
 
 	workspaceID, created, err := openHerdrWorkspace(worktreeDir, workspaceLabel)
 	if err != nil {

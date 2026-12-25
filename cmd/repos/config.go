@@ -103,13 +103,12 @@ func isBareRepo(dir string) bool {
 	return false
 }
 
-// detectCurrentRepo determines which managed repo the CWD is inside.
-// It uses git to find the common git dir, then validates it's under REPOS_ROOT.
-// Returns the relative path (host/owner/repo) or error if not in a managed repo.
-func detectCurrentRepo() (string, error) {
+// detectCurrentRepo determines which repo the CWD is inside: a managed one
+// under REPOS_ROOT or a linked checkout. Returns an error when it is neither.
+func detectCurrentRepo() (LocalRepo, error) {
 	out, err := gitOutput(".", "rev-parse", "--git-common-dir")
 	if err != nil {
-		return "", errors.New("not inside a git repository")
+		return LocalRepo{}, errors.New("not inside a git repository")
 	}
 
 	gitCommonDir := strings.TrimSpace(out)
@@ -118,7 +117,7 @@ func detectCurrentRepo() (string, error) {
 	if !filepath.IsAbs(gitCommonDir) {
 		cwd, cwdErr := os.Getwd()
 		if cwdErr != nil {
-			return "", fmt.Errorf("getting working directory: %w", cwdErr)
+			return LocalRepo{}, fmt.Errorf("getting working directory: %w", cwdErr)
 		}
 
 		gitCommonDir = filepath.Join(cwd, gitCommonDir)
@@ -134,16 +133,27 @@ func detectCurrentRepo() (string, error) {
 
 	rel, err := filepath.Rel(root, repoRoot)
 	if err != nil || strings.HasPrefix(rel, "..") {
-		return "", fmt.Errorf("repo %s is not under REPOS_ROOT (%s)", repoRoot, root)
+		if linked, ok := linkedAt(repoRoot); ok {
+			return linked, nil
+		}
+
+		// A linked checkout can be a worktree of a repo elsewhere.
+		if top, topErr := gitOutput(".", "rev-parse", "--show-toplevel"); topErr == nil {
+			if linked, ok := linkedAt(strings.TrimSpace(top)); ok {
+				return linked, nil
+			}
+		}
+
+		return LocalRepo{}, fmt.Errorf("repo %s is not under REPOS_ROOT (%s) nor linked", repoRoot, root)
 	}
 
 	// Validate it's at the right depth (host/owner/repo = 3 parts)
 	parts := strings.Split(rel, string(filepath.Separator))
 	if len(parts) != 3 {
-		return "", fmt.Errorf("repo path %s is not at expected depth (host/owner/repo)", rel)
+		return LocalRepo{}, fmt.Errorf("repo path %s is not at expected depth (host/owner/repo)", rel)
 	}
 
-	return rel, nil
+	return LocalRepo{Rel: rel, Dir: filepath.Join(root, rel)}, nil
 }
 
 // defaultWorktreePath returns the absolute path to the default branch worktree.
@@ -154,34 +164,24 @@ func defaultWorktreePath(repoPath string) string {
 	return filepath.Join(repoPath, branch)
 }
 
-// resolveRepo resolves a repo path either from an explicit query or from CWD.
-// Returns (absolute repo path, relative path, error).
-func resolveRepo(query string) (repoPath, relPath string, err error) {
-	if query != "" {
-		root := ReposRoot()
-
-		repos, listErr := ListRepos(root, query)
-		if listErr != nil {
-			return "", "", listErr
-		}
-
-		switch len(repos) {
-		case 0:
-			return "", "", fmt.Errorf("no repo matching %q", query)
-		case 1:
-			return filepath.Join(root, repos[0]), repos[0], nil
-		default:
-			return "", "", fmt.Errorf("ambiguous query %q matches %d repos", query, len(repos))
-		}
+// resolveRepo resolves a repo, managed or linked, either from an explicit
+// query or from CWD.
+func resolveRepo(query string) (LocalRepo, error) {
+	if query == "" {
+		return detectCurrentRepo()
 	}
 
-	// No query — detect from CWD
-	rel, err := detectCurrentRepo()
+	repos, err := findRepos(ReposRoot(), query, os.Stderr)
 	if err != nil {
-		return "", "", err
+		return LocalRepo{}, err
 	}
 
-	root := ReposRoot()
-
-	return filepath.Join(root, rel), rel, nil
+	switch len(repos) {
+	case 0:
+		return LocalRepo{}, fmt.Errorf("no repo matching %q", query)
+	case 1:
+		return repos[0], nil
+	default:
+		return LocalRepo{}, fmt.Errorf("ambiguous query %q matches %d repos", query, len(repos))
+	}
 }

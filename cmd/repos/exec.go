@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 )
 
@@ -66,17 +65,11 @@ func runExec(args []string) {
 
 	root := ReposRoot()
 
-	var (
-		repos []string
-		err   error
-	)
-
 	if allRepos {
-		repos, err = ListRepos(root, "")
-	} else {
-		repos, err = ListRepos(root, query)
+		query = ""
 	}
 
+	found, err := findRepos(root, query, os.Stderr)
 	if err != nil {
 		if jsonOutput {
 			writeJSONError(err.Error(), ExitError)
@@ -86,7 +79,7 @@ func runExec(args []string) {
 		os.Exit(ExitError)
 	}
 
-	if len(repos) == 0 {
+	if len(found) == 0 {
 		if jsonOutput {
 			writeJSONError("no repos found", ExitNotFound)
 		}
@@ -99,9 +92,9 @@ func runExec(args []string) {
 
 	failures := 0
 
-	for _, repo := range repos {
-		repoPath := filepath.Join(root, repo)
-		wtDir := defaultWorktreePath(repoPath)
+	for _, r := range found {
+		repo := r.Rel
+		wtDir := workDir(r)
 
 		// Skip repos with no default worktree (e.g. tidy --create-default not yet run).
 		if _, statErr := os.Stat(wtDir); statErr != nil {

@@ -21,17 +21,30 @@ type RepoEntry struct {
 	// Worktree is the folder to work in: the default branch's worktree of a
 	// bare repo (empty when it doesn't exist), the repo itself when flat.
 	Worktree string `json:"worktree"`
+	// Linked is set for a checkout outside REPOS_ROOT that `repos link` added.
+	Linked bool `json:"linked,omitempty"`
 }
 
 // NewRepoEntry creates a RepoEntry from a root and relative path (host/owner/repo).
 func NewRepoEntry(root, relPath string) RepoEntry {
+	return repoEntryOf(LocalRepo{Rel: relPath, Dir: filepath.Join(root, relPath)})
+}
+
+// repoEntryOf creates the RepoEntry of a managed or linked repo. A linked
+// checkout is its own worktree and is never bare.
+func repoEntryOf(r LocalRepo) RepoEntry {
+	relPath := r.Rel
 	parts := strings.SplitN(relPath, string(filepath.Separator), 3)
 
 	entry := RepoEntry{
 		Path:     relPath,
-		FullPath: filepath.Join(root, relPath),
-		Bare:     isBareRepo(filepath.Join(root, relPath)),
+		FullPath: r.Dir,
+		Linked:   r.Linked,
 	}
+	if !r.Linked {
+		entry.Bare = isBareRepo(r.Dir)
+	}
+
 	if len(parts) >= 1 {
 		entry.Host = parts[0]
 	}
@@ -44,7 +57,7 @@ func NewRepoEntry(root, relPath string) RepoEntry {
 		entry.Repo = parts[2]
 	}
 
-	entry.DefaultBranch = defaultBranchOf(filepath.Join(entry.FullPath, ".git"))
+	entry.DefaultBranch = defaultBranchOf(gitDirOf(r))
 	entry.Worktree = worktreeOf(entry)
 
 	return entry

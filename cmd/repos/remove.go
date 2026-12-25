@@ -34,7 +34,7 @@ func runRemove(args []string) {
 
 	root := ReposRoot()
 
-	repos, err := ListRepos(root, query)
+	repos, err := findRepos(root, query, os.Stderr)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -50,16 +50,22 @@ func runRemove(args []string) {
 		fmt.Fprintf(os.Stderr, "ambiguous query %q matches %d repos:\n", query, len(repos))
 
 		for _, r := range repos {
-			fmt.Fprintf(os.Stderr, "  %s\n", r)
+			fmt.Fprintf(os.Stderr, "  %s\n", r.Rel)
 		}
 
 		os.Exit(1)
 	}
 
-	repoPath := filepath.Join(root, repos[0])
+	if repos[0].Linked {
+		fmt.Fprintf(os.Stderr, "error: %s is linked (%s): repos rm never deletes a linked checkout; use repos unlink %s to forget it\n",
+			repos[0].Rel, tildePath(repos[0].Dir), filepath.ToSlash(repos[0].Rel))
+		os.Exit(1)
+	}
+
+	repoPath := repos[0].Dir
 
 	if !force {
-		fmt.Printf("Remove %s? [y/N] ", repos[0])
+		fmt.Printf("Remove %s? [y/N] ", repos[0].Rel)
 
 		reader := bufio.NewReader(os.Stdin)
 		answer, _ := reader.ReadString('\n')
@@ -76,7 +82,7 @@ func runRemove(args []string) {
 		os.Exit(1)
 	}
 
-	fmt.Printf("removed %s\n", repos[0])
+	fmt.Printf("removed %s\n", repos[0].Rel)
 
 	// Clean up empty parent directories
 	ownerDir := filepath.Dir(repoPath)

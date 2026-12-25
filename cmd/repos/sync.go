@@ -33,7 +33,7 @@ func runSync(args []string) {
 
 	root := ReposRoot()
 
-	repos, err := ListRepos(root, query)
+	repos, err := findRepos(root, query, os.Stderr)
 	if err != nil {
 		if jsonOutput {
 			writeJSONError(err.Error(), ExitError)
@@ -57,15 +57,17 @@ func runSync(args []string) {
 		updated, upToDate, diverged, errored int
 	)
 
-	for _, repo := range repos {
-		repoPath := filepath.Join(root, repo)
-		bareDir := filepath.Join(repoPath, ".git")
+	dirs := make(map[string]string, len(repos))
+
+	for _, r := range repos {
+		repo := r.Rel
+		dirs[repo] = r.Dir
 
 		var result syncResult
-		if isBareRepo(repoPath) {
-			result = syncRepo(bareDir)
+		if !r.Linked && isBareRepo(r.Dir) {
+			result = syncRepo(filepath.Join(r.Dir, ".git"))
 		} else {
-			result = syncFlatRepo(repoPath)
+			result = syncFlatRepo(r.Dir)
 		}
 
 		entry := SyncEntry{Path: repo}
@@ -133,7 +135,7 @@ func runSync(args []string) {
 
 	// Run post-sync hooks on updated repos
 	if updated > 0 {
-		runPostSyncHooks(root, entries)
+		runPostSyncHooks(dirs, entries)
 	}
 
 	if errored > 0 || diverged > 0 {
@@ -141,8 +143,9 @@ func runSync(args []string) {
 	}
 }
 
-// runPostSyncHooks collects updated-repo metadata and fires the post-sync hook event.
-func runPostSyncHooks(root string, entries []SyncEntry) {
+// runPostSyncHooks collects updated-repo metadata and fires the post-sync hook
+// event; dirs maps each entry's path to its folder.
+func runPostSyncHooks(dirs map[string]string, entries []SyncEntry) {
 	var hookRepos []HookRepoInfo
 
 	for _, e := range entries {
@@ -153,7 +156,7 @@ func runPostSyncHooks(root string, entries []SyncEntry) {
 		parts := strings.SplitN(e.Path, string(filepath.Separator), 3)
 
 		info := HookRepoInfo{
-			Path:   filepath.Join(root, e.Path),
+			Path:   dirs[e.Path],
 			Branch: e.Branch,
 		}
 		if len(parts) >= 1 {

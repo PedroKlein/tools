@@ -59,6 +59,10 @@ func main() {
 		runImport(cmdArgs)
 	case "hook":
 		runHookCmd(cmdArgs)
+	case "link":
+		runLink(cmdArgs)
+	case "unlink":
+		runUnlink(cmdArgs)
 	case "help", "--help", "-h":
 		printUsage()
 	default:
@@ -83,7 +87,7 @@ func parseGlobalFlags(args []string) (jsonFlag bool, cleaned []string) {
 }
 
 func printUsage() {
-	fmt.Fprintf(os.Stderr, "repos — manage git repositories in ~/Dev/host/owner/repo layout\n\nUsage:\n  repos clone <url> [-b branch] [-q]  Clone into canonical path with bare+worktree layout\n  repos migrate [<path>]              Move+convert existing repo to canonical path\n  repos list [<query>] [-p]           List managed repos (filterable)\n  repos info <query>                  Show repo details (remote, branch, worktrees, status)\n  repos audit [<query>]               Check for unpushed/uncommitted work\n  repos sync [<query>] [-q]           Fetch + fast-forward default branch on all repos\n  tidy [<query>] [--prune] [--create-default]  Fix HEAD, detect stale worktrees\n  repos wt [<branch>] [-r query]      Manage worktrees (create/list/remove) for current repo\n  repos open [<query>]                Open or focus a Herdr workspace\n  repos browse [<query>]              Open repo in browser\n  repos exec <query> -- <cmd>         Run command across matching repos\n  export [-o file]              Export all repos to JSON manifest\n  repos import <file> [--dry-run]     Clone repos from JSON manifest\n  repos hook <list|add|rm> [args]     Manage lifecycle hooks\n  repos rm <query> [--force]          Remove a repo\n  repos path <query>                  Print repo's absolute path\n  repos search [<query>] [-r] [-n N]  Find local repos; -r also searches GitHub (your and your orgs' repos)\n  repos resolve <url|id|query> [--clone]  Print where a repo lives; --clone clones it when missing\n\nGlobal Flags:\n  --json    Output in JSON format (for agent/script consumption)\n\nExit Codes:\n  0  Success\n  1  Error (IO, git, invalid args)\n  2  Ambiguous query (multiple matches)\n  3  Not found (zero matches)\n\nEnvironment:\n  REPOS_ROOT    Base directory (default:")
+	fmt.Fprintf(os.Stderr, "repos — manage git repositories in ~/Dev/host/owner/repo layout\n\nUsage:\n  repos clone <url> [-b branch] [-q]  Clone into canonical path with bare+worktree layout\n  repos migrate [<path>]              Move+convert existing repo to canonical path\n  repos list [<query>] [-p]           List managed and linked repos (filterable)\n  repos info <query>                  Show repo details (remote, branch, worktrees, status)\n  repos audit [<query>]               Check for unpushed/uncommitted work\n  repos sync [<query>] [-q]           Fetch + fast-forward default branch on all repos\n  tidy [<query>] [--prune] [--create-default]  Fix HEAD, detect stale worktrees\n  repos wt [<branch>] [-r query]      Manage worktrees (create/list/remove) for current repo\n  repos open [<query>]                Open or focus a Herdr workspace\n  repos browse [<query>]              Open repo in browser\n  repos exec <query> -- <cmd>         Run command across matching repos\n  export [-o file]              Export all repos to JSON manifest\n  repos import <file> [--dry-run]     Clone repos from JSON manifest\n  repos hook <list|add|rm> [args]     Manage lifecycle hooks\n  repos rm <query> [--force]          Remove a repo\n  repos link <path>                   Add a git checkout outside REPOS_ROOT (named by its origin)\n  repos unlink <query|path>           Forget a linked checkout (its folder is left alone)\n  repos path <query>                  Print repo's absolute path\n  repos search [<query>] [-r] [-n N]  Find local repos; -r also searches GitHub (yours and your orgs')\n  repos resolve <url|id|query> [--clone]  Print where a repo lives; --clone clones it when missing\n\nGlobal Flags:\n  --json    Output in JSON format (for agent/script consumption)\n\nExit Codes:\n  0  Success\n  1  Error (IO, git, invalid args)\n  2  Ambiguous query (multiple matches)\n  3  Not found (zero matches)\n\nEnvironment:\n  REPOS_ROOT    Base directory (default:")
 }
 
 func runList(cmdArgs []string) {
@@ -101,7 +105,7 @@ func runList(cmdArgs []string) {
 
 	root := ReposRoot()
 
-	repos, err := ListRepos(root, query)
+	repos, err := findRepos(root, query, os.Stderr)
 	if err != nil {
 		if jsonOutput {
 			writeJSONError(err.Error(), ExitError)
@@ -114,7 +118,7 @@ func runList(cmdArgs []string) {
 	if jsonOutput {
 		entries := make([]RepoEntry, 0, len(repos))
 		for _, r := range repos {
-			entries = append(entries, NewRepoEntry(root, r))
+			entries = append(entries, repoEntryOf(r))
 		}
 
 		writeJSON(entries)
@@ -124,9 +128,9 @@ func runList(cmdArgs []string) {
 
 	for _, r := range repos {
 		if fullPath {
-			fmt.Printf("%s/%s\n", root, r)
+			fmt.Println(r.Dir)
 		} else {
-			fmt.Println(r)
+			fmt.Println(r.Rel)
 		}
 	}
 }

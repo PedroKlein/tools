@@ -87,24 +87,28 @@ func resolve(target resolveTarget, clone bool) (ResolveResult, int, error) {
 	root := ReposRoot()
 
 	if target.query != "" {
-		paths, err := ListRepos(root, target.query)
+		found, err := findRepos(root, target.query, os.Stderr)
 		if err != nil {
 			return ResolveResult{}, ExitError, err
 		}
 
-		switch len(paths) {
+		switch len(found) {
 		case 0:
 			return ResolveResult{}, ExitNotFound, fmt.Errorf("no local repo matching %q (give a URL or host/owner/repo to clone one)", target.query)
 		case 1:
-			return localResult(root, paths[0]), ExitOK, nil
+			return localResult(found[0]), ExitOK, nil
 		default:
-			return ResolveResult{}, ExitAmbiguous, fmt.Errorf("ambiguous query %q matches %d repos: %s", target.query, len(paths), strings.Join(paths, ", "))
+			return ResolveResult{}, ExitAmbiguous, fmt.Errorf("ambiguous query %q matches %d repos: %s", target.query, len(found), strings.Join(rels(found), ", "))
 		}
 	}
 
 	rel := filepath.Join(target.host, target.owner, target.repo)
 	if isGitRepo(filepath.Join(root, rel)) {
-		return localResult(root, rel), ExitOK, nil
+		return localResult(LocalRepo{Rel: rel, Dir: filepath.Join(root, rel)}), ExitOK, nil
+	}
+
+	if linked, ok := findLinked(target.host + "/" + target.owner + "/" + target.repo); ok {
+		return localResult(linked), ExitOK, nil
 	}
 
 	url := target.url
@@ -129,15 +133,15 @@ func resolve(target resolveTarget, clone bool) (ResolveResult, int, error) {
 		Branch: cloned.Branch,
 	}}, os.Stderr)
 
-	result := localResult(root, rel)
+	result := localResult(LocalRepo{Rel: rel, Dir: filepath.Join(root, rel)})
 	result.Cloned = true
 	result.CloneURL = url
 
 	return result, ExitOK, nil
 }
 
-func localResult(root, rel string) ResolveResult {
-	entry := NewRepoEntry(root, rel)
+func localResult(r LocalRepo) ResolveResult {
+	entry := repoEntryOf(r)
 
 	return ResolveResult{
 		RepoEntry: entry,
@@ -157,4 +161,14 @@ func knownAccounts() []ghAccount {
 	}
 
 	return accounts
+}
+
+// rels answers the host/owner/repo of each repo.
+func rels(repos []LocalRepo) []string {
+	out := make([]string, 0, len(repos))
+	for _, r := range repos {
+		out = append(out, r.Rel)
+	}
+
+	return out
 }
