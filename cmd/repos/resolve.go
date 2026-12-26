@@ -19,6 +19,8 @@ type ResolveResult struct {
 	Local    bool   `json:"local"`
 	Cloned   bool   `json:"cloned"`
 	CloneURL string `json:"cloneUrl,omitempty"`
+	// Version is the tag or commit that Worktree is at, with --at.
+	Version string `json:"version,omitempty"`
 }
 
 // resolveTarget is what a resolve argument names.
@@ -47,16 +49,26 @@ func parseResolveTarget(arg string) resolveTarget {
 	return resolveTarget{query: arg}
 }
 
-// runResolve answers where a repo lives locally, cloning it with --clone.
+// runResolve answers where a repo lives locally, cloning it with --clone, or
+// where its code at a version is with --at.
 func runResolve(args []string) {
-	var arg string
+	var arg, version string
 
 	clone := false
 
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+
 		switch {
 		case a == "--clone":
 			clone = true
+		case a == "--at":
+			if i+1 >= len(args) || args[i+1] == "" {
+				failWith("--at requires a tag or commit", ExitError)
+			}
+
+			i++
+			version = args[i]
 		case arg == "":
 			arg = a
 		default:
@@ -65,12 +77,19 @@ func runResolve(args []string) {
 	}
 
 	if arg == "" {
-		failWith("usage: repos resolve <url|host/owner/repo|query> [--clone]", ExitError)
+		failWith("usage: repos resolve <url|host/owner/repo|query> [--clone] [--at <version>]", ExitError)
 	}
 
 	result, code, err := resolve(parseResolveTarget(arg), clone)
 	if err != nil {
 		failWith(err.Error(), code)
+	}
+
+	if version != "" {
+		result.Worktree, result.Version, code, err = checkoutVersion(result.RepoEntry, version)
+		if err != nil {
+			failWith(err.Error(), code)
+		}
 	}
 
 	if jsonOutput {
