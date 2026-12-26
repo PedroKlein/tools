@@ -58,6 +58,12 @@ query, and prints the folder to work in (the default branch's worktree). With
 and `cloneUrl`. A repo that isn't cloned exits 3, unless `--clone` clones it;
 an identity is cloned over the git protocol gh uses for its host.
 
+`repos resolve <repo> --at <version>` prints a folder with the repo's code at a
+tag (`1.2.0` also finds `v1.2.0`) or commit, for reading: a detached worktree
+`@<tag>` next to the branches' folders, added on first use. When no tag fits,
+the error names the tags that hold the version, such as a monorepo's
+`name@1.2.0`. A flat or linked checkout can't take one.
+
 `repos list --json` entries carry `defaultBranch` (origin/HEAD) and `worktree`:
 the default branch's worktree of a bare repo (empty when missing), the repo
 itself when flat.
