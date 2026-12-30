@@ -252,6 +252,8 @@ func (d *Daemon) handlePrompt(conn net.Conn, message string) {
 	// Stream pi's output to client until agent_end
 	piDec := NewDecoder(d.piOut)
 
+	var providerErr string
+
 	for {
 		piEvent, err := piDec.Next()
 		if err != nil {
@@ -269,6 +271,13 @@ func (d *Daemon) handlePrompt(conn net.Conn, message string) {
 			return
 		}
 
+		providerErr = nextProviderError(providerErr, piEvent)
+
+		if piEvent.IsAgentEnd() && providerErr != "" {
+			writeError(conn, providerErr)
+			return
+		}
+
 		if err := Encode(conn, piEvent); err != nil {
 			return // client disconnected
 		}
@@ -277,6 +286,14 @@ func (d *Daemon) handlePrompt(conn net.Conn, message string) {
 			return
 		}
 	}
+}
+
+func nextProviderError(current string, event Event) string {
+	if event.Type != "message_end" {
+		return current
+	}
+
+	return event.ProviderError()
 }
 
 func (d *Daemon) startPi(profile Profile) error {

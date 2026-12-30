@@ -44,7 +44,14 @@ type Event struct {
 	ID                    string                 `json:"id,omitempty"`
 	Success               *bool                  `json:"success,omitempty"`
 	Error                 string                 `json:"error,omitempty"`
+	Message               *Message               `json:"message,omitempty"`
 	AssistantMessageEvent *AssistantMessageEvent `json:"assistantMessageEvent,omitempty"`
+}
+
+// Message carries the completion state of an assistant message.
+type Message struct {
+	StopReason   string `json:"stopReason,omitempty"`
+	ErrorMessage string `json:"errorMessage,omitempty"`
 }
 
 // AssistantMessageEvent carries text deltas from the assistant.
@@ -68,6 +75,15 @@ func (e Event) IsAgentEnd() bool {
 // IsResponse returns true if this is a command response (ack/error).
 func (e Event) IsResponse() bool {
 	return e.Type == "response"
+}
+
+// ProviderError returns an error reported after Pi accepted a prompt.
+func (e Event) ProviderError() string {
+	if e.Type == "message_end" && e.Message != nil && e.Message.StopReason == "error" {
+		return e.Message.ErrorMessage
+	}
+
+	return ""
 }
 
 // --- Encoder ---
